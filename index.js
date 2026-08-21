@@ -14,7 +14,6 @@ import { updateReasoningUI } from '../../../../scripts/reasoning.js';
 // Import modules
 import {
     EXTENSION_NAME,
-    extensionFolderPath,
     DEFAULT_IMPERSONATION_PROMPT,
     DEFAULT_ASSISTANT_PROMPT,
     defaultSettings,
@@ -283,11 +282,15 @@ function onAutoAdvanceChange(event) {
  * Initialize the extension
  */
 jQuery(async () => {
-    try {
-        // Set up swipe functions for UI module
-        setSwipeFunctions(dswipeBack, dswipeForward);
+    // Set up swipe functions for UI module
+    setSwipeFunctions(dswipeBack, dswipeForward);
 
-        const settingsHtml = await $.get(`${extensionFolderPath}/settings.html`);
+    // The settings drawer is optional garnish. Keep it in its own try so a failure
+    // here can never take the chat UI, the observers, or the slash commands with it.
+    try {
+        // Resolve against this module's own URL. A hardcoded folder path 404s whenever
+        // the install folder differs in case from the constant, which kills init.
+        const settingsHtml = await $.get(new URL('./settings.html', import.meta.url).pathname);
         $('#extensions_settings').append(settingsHtml);
 
         document.getElementById('deep_swipe_enabled')?.addEventListener('change', onEnabledChange);
@@ -299,7 +302,11 @@ jQuery(async () => {
         document.getElementById('deep_swipe_reset_prompt')?.addEventListener('click', onResetPromptClick);
         document.getElementById('deep_swipe_assistant_prompt')?.addEventListener('input', onAssistantPromptChange);
         document.getElementById('deep_swipe_reset_assistant_prompt')?.addEventListener('click', onResetAssistantPromptClick);
+    } catch (err) {
+        error('Failed to load the settings panel. Deep Swipe itself still works:', err);
+    }
 
+    try {
         loadSettings();
         await registerSlashCommands(dswipeBack, dswipeForward);
 

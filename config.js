@@ -10,16 +10,17 @@
 import { extension_settings } from '../../../extensions.js';
 
 /**
- * Extension name identifier
+ * Settings key under extension_settings. This is NOT the install folder name -
+ * nothing here may assume the two match. See the settings.html fetch in index.js.
  * @constant {string}
  */
-export const EXTENSION_NAME = 'deep-swipe';
+export const EXTENSION_NAME = 'SillyBunny-Deep-Swipe';
 
 /**
- * Path to the extension folder
+ * Settings key this fork was renamed from.
  * @constant {string}
  */
-export const extensionFolderPath = `scripts/extensions/third-party/${EXTENSION_NAME}`;
+const UPSTREAM_EXTENSION_NAME = 'deep-swipe';
 
 /**
  * Default impersonation prompt for user message swipes
@@ -68,7 +69,9 @@ export function loadSettings() {
     extension_settings[EXTENSION_NAME] = extension_settings[EXTENSION_NAME] || {};
 
     if (Object.keys(extension_settings[EXTENSION_NAME]).length === 0) {
-        Object.assign(extension_settings[EXTENSION_NAME], defaultSettings);
+        // Carry over settings from the pre-fork key so custom prompts survive the rename.
+        const inherited = extension_settings[UPSTREAM_EXTENSION_NAME];
+        Object.assign(extension_settings[EXTENSION_NAME], defaultSettings, inherited || {});
     }
 
     const enabledCheckbox = document.getElementById('deep_swipe_enabled');

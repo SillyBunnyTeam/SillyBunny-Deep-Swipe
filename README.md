@@ -1,3 +1,49 @@
+# Deep Swipe for SillyBunny
+
+> [!IMPORTANT]
+> This repository is a **SillyBunny-specific fork** of [Rurijian/deep-swipe](https://github.com/Rurijian/deep-swipe).
+> Install this fork only if you are using **SillyBunny**.
+> For vanilla SillyTavern, use the upstream Deep Swipe repository instead.
+>
+> Don't run both at once. They install into different folders, so SillyBunny will happily
+> load the pair of them and you'll end up with two sets of chevrons, two sets of observers,
+> and a `/dswipe` belonging to whichever one loaded last.
+>
+> Fork issues, SillyBunny layout bugs, and compatibility reports should be directed to
+> **purachina** on GitHub through this repository:
+> <https://github.com/SillyBunnyTeam/SillyBunny-Deep-Swipe/issues>
+
+## What this fork changes
+
+Upstream never started up for me at all. Its init fetches `settings.html` from a hardcoded
+`scripts/extensions/third-party/deep-swipe` path, and if the folder you installed into is
+spelled any differently - one capital letter is enough on Linux - that fetch 404s and takes
+the whole extension down with it. No chevrons, no counters, no slash commands, no settings
+panel. It still lists itself as enabled, which is the part that had me looking in the wrong
+place for an evening.
+
+So:
+
+- The settings path is worked out from the module's own URL now, so it stops caring what the
+  folder is called, whether you installed globally or per-user, and how you capitalised the
+  URL you pasted.
+- Loading the settings panel sits in its own try block. If it ever fails again you still get
+  the swipe controls.
+- The chevrons use SillyBunny's own swipe geometry, so they line up under Echo, Whisper,
+  Hush, Ripple and Tide rather than sitting wherever vanilla left them.
+- Clicking a chevron mid-generation is blocked now, same as the native swipe buttons.
+- `swipe.right()` and `swipe.left()` quietly drop `forceMesId` and `forceSwipeId`. Swapped
+  for `swipe.to()`, which actually takes them.
+- Dropped about ninety lines of save-corruption defence built on a theory that doesn't hold
+  here - SillyBunny's `saveChat()` clones the chat before it queues anything, so it was never
+  going to mutate the array it was handed.
+- Fixed the slash command arguments, which were going into the wrong constructor slots and
+  made `/dswipe` autocomplete suggest nonsense.
+
+Everything else is Rurijian's work. Their original readme follows.
+
+---
+
 # DEEP SWIPE              
 
 A SillyTavern extension that allows you to swipe (regenerate) any message in your chat history, not just the last one. Clone the native swipe experience for every message!

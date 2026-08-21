@@ -5,7 +5,10 @@
    ============================================= */
 
 .deep-swipe-clone-overlay {
-    position: absolute !important;
+    /* Must stay fixed: createSwipeOverlay() positions this with viewport coordinates
+       from getBoundingClientRect() and keeps them in sync on scroll. A stylesheet
+       !important here beat the plain inline `position: fixed` it sets. */
+    position: fixed !important;
     z-index: 10000 !important;
     pointer-events: none !important;
     overflow: hidden !important;
@@ -269,8 +272,14 @@
     border: none !important;
 }
 
-/* Target any dotted borders specifically */
-.mes * {
+/* Was `.mes * { outline-style: none !important }`. That blanket also stripped the
+   :focus-visible outline from every host button inside a message - the edit,
+   delete and reasoning controls - leaving keyboard users with only the generic
+   box-shadow ring, and !important meant nothing could put it back. The rule above
+   already covers the generation borders this was aimed at. */
+.mes .deep-swipe-left:not(:focus-visible),
+.mes .deep-swipe-right:not(:focus-visible),
+.deep-swipe-clone-overlay *:not(:focus-visible) {
     outline-style: none !important;
 }
 
@@ -383,11 +392,21 @@ body:not(.swipeAllMessages) .mes:not(.last_mes) .deep-swipe-left.disabled {
     pointer-events: none !important;
 }
 
-/* Also show the counter - target it via the message element */
+/* Show the swipe counter on non-last messages. User messages get the one we
+   inject; assistant messages reuse the native counter from the message template,
+   which updateMessageSwipeUI() writes into. */
 body:not(.swipeAllMessages) .mes:not(.last_mes) .swipeRightBlock .swipes-counter {
     opacity: 0.5 !important;
     visibility: visible !important;
     display: flex !important;
+}
+
+/* Except the template's own counter on messages where we injected one, or the
+   rule above renders both side by side. */
+.mes:not(.last_mes):has(.deep-swipe-counter) .swipeRightBlock:not(.deep-swipe-right-block) .swipes-counter {
+    opacity: 0 !important;
+    visibility: hidden !important;
+    display: none !important;
 }
 
 /* Deep swipe counter styling - match greyed-out native assistant counter appearance */
@@ -659,4 +678,109 @@ body:not(.swipeAllMessages) .mes .deep-swipe-right {
 .deep-swipe-loading .deep-swipe-btn {
     animation: deep-swipe-pulse 0.5s ease-in-out infinite;
     color: var(--active-color, #4a9eff);
+}
+
+/* =============================================
+   SILLYBUNNY CHAT STYLES (Echo, Whisper, Hush, Ripple, Tide)
+
+   These layouts move the native swipe controls into a bottom-right cluster,
+   but scope that only to .last_mes - the one message Deep Swipe never draws
+   on. Reuse the host's own --moonlit-sb-swipe-* geometry so the deep-swipe
+   chevrons land in the same column as the native ones directly below them.
+   Values fall back to the host defaults if the variables ever move.
+   ============================================= */
+
+body:is(.echostyle, .whisperstyle, .hushstyle, .ripplestyle, .tidestyle) #chat .mes {
+    --deep-swipe-inline: var(--moonlit-sb-swipe-inline-offset, 24px);
+    --deep-swipe-edge: var(--moonlit-sb-swipe-edge-offset, 8px);
+    --deep-swipe-size: var(--moonlit-sb-swipe-control-size, 24px);
+    --deep-swipe-counter-width: var(--moonlit-sb-swipe-counter-width, 38px);
+    --deep-swipe-gap: var(--moonlit-sb-swipe-gap, 4px);
+}
+
+/* Left chevron moves from the avatar side to just left of the right-hand cluster,
+   mirroring what the host does to .swipe_left on the last message. */
+body:is(.echostyle, .whisperstyle, .hushstyle, .ripplestyle, .tidestyle) #chat .deep-swipe-left.deep-swipe-left-outer {
+    left: auto;
+    right: calc(var(--deep-swipe-inline) + var(--deep-swipe-size) + var(--deep-swipe-counter-width) + (var(--deep-swipe-gap) * 2));
+    bottom: var(--deep-swipe-edge);
+    width: var(--deep-swipe-size);
+    height: var(--deep-swipe-size);
+    font-size: calc(var(--deep-swipe-size) * 0.8);
+}
+
+body:is(.echostyle, .whisperstyle, .hushstyle, .ripplestyle, .tidestyle) #chat .deep-swipe-right.assistant-swipe-arrow {
+    right: var(--deep-swipe-inline);
+    bottom: var(--deep-swipe-edge);
+    width: var(--deep-swipe-size);
+    height: var(--deep-swipe-size);
+    font-size: calc(var(--deep-swipe-size) * 0.8);
+}
+
+/* One cluster per message, laid out right to left as [chevron][counter][chevron],
+   so it reads the same as the native controls on the last message.
+
+   User messages get our own .swipeRightBlock holding chevron + counter. It has to
+   be sized explicitly: the host makes every .swipeRightBlock 44px wide and gives
+   every .swipes-counter a 44px minimum (sillybunny-theme.css), and those two
+   cannot both fit - the chevron gets crushed to 12px. */
+body:is(.echostyle, .whisperstyle, .hushstyle, .ripplestyle, .tidestyle) #chat .mes:not(.last_mes) .deep-swipe-right-block {
+    flex-direction: row-reverse !important;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--deep-swipe-gap);
+    right: var(--deep-swipe-inline);
+    bottom: var(--deep-swipe-edge);
+    inline-size: calc(var(--deep-swipe-size) + var(--deep-swipe-gap) + var(--deep-swipe-counter-width)) !important;
+    min-inline-size: calc(var(--deep-swipe-size) + var(--deep-swipe-gap) + var(--deep-swipe-counter-width)) !important;
+}
+
+body:is(.echostyle, .whisperstyle, .hushstyle, .ripplestyle, .tidestyle) #chat .deep-swipe-right-block .swipes-counter {
+    inline-size: var(--deep-swipe-counter-width) !important;
+    min-inline-size: var(--deep-swipe-counter-width) !important;
+    max-inline-size: var(--deep-swipe-counter-width) !important;
+    margin: 0 !important;
+}
+
+body:is(.echostyle, .whisperstyle, .hushstyle, .ripplestyle, .tidestyle) #chat .deep-swipe-right-block .deep-swipe-right {
+    width: var(--deep-swipe-size);
+    height: var(--deep-swipe-size);
+    font-size: calc(var(--deep-swipe-size) * 0.8);
+}
+
+/* Assistant messages have no counter of ours - they reuse the template's, which
+   the host leaves pinned at the right edge, directly underneath our chevron.
+   Slide it left into the cluster so the two stop overlapping. */
+body:is(.echostyle, .whisperstyle, .hushstyle, .ripplestyle, .tidestyle) #chat .mes:not(.last_mes):has(.deep-swipe-right) .swipeRightBlock:not(.deep-swipe-right-block) {
+    right: calc(var(--deep-swipe-inline) + var(--deep-swipe-size) + var(--deep-swipe-gap)) !important;
+    bottom: var(--deep-swipe-edge) !important;
+    inline-size: var(--deep-swipe-counter-width) !important;
+    min-inline-size: var(--deep-swipe-counter-width) !important;
+}
+
+/* =============================================
+   REDUCED MOTION
+
+   The host's Reduced Motion toggle only sets body.reduced-motion and
+   --animation-duration (power-user.js); it does not set the OS-level
+   prefers-reduced-motion, so the media query the theme relies on never fires for
+   in-app users. Honour both.
+   ============================================= */
+
+body.reduced-motion .deep-swipe-clone-overlay,
+body.reduced-motion .deep-swipe-throbber,
+body.reduced-motion .deep-swipe-completion-message,
+body.reduced-motion .deep-swipe-latest-swipe::after,
+body.reduced-motion .deep-swipe-loading .swipeRightBlock .swipes-counter,
+body.reduced-motion .deep-swipe-loading .swipeRightBlock .swipes-counter::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+}
+
+/* The throbber is the one case where killing the animation removes the only cue
+   that something is happening, so leave it spinning but slow it right down. */
+body.reduced-motion .deep-swipe-throbber {
+    animation-duration: 2.4s !important;
+    animation-iteration-count: infinite !important;
 }

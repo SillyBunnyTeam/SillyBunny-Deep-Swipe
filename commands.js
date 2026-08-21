@@ -31,26 +31,27 @@ export async function registerSlashCommands(dswipeBack, dswipeForward) {
             splitUnnamedArgument: true,
             splitUnnamedArgumentCount: 2,
             unnamedArgumentList: [
-                new SlashCommandArgument('action', ARGUMENT_TYPE.STRING, false, 'Action: "back" or "forward"', ['back', 'forward']),
-                new SlashCommandArgument('messageId', ARGUMENT_TYPE.NUMBER, true, 'Message ID'),
+                // fromProps, not the positional constructor: its slot order is
+                // (description, typeList, isRequired, acceptsMultiple, defaultValue, enumList, ...),
+                // so passing the description fourth silently sets acceptsMultiple to a
+                // truthy string and stuffs the enum into defaultValue.
+                SlashCommandArgument.fromProps({
+                    description: 'Action: "back" or "forward"',
+                    typeList: [ARGUMENT_TYPE.STRING],
+                    isRequired: true,
+                    enumList: ['back', 'forward'],
+                }),
+                SlashCommandArgument.fromProps({
+                    description: 'Message ID (defaults to the last message)',
+                    typeList: [ARGUMENT_TYPE.NUMBER],
+                    isRequired: false,
+                }),
             ],
-            callback: async (args, action, messageId) => {
-                // DEBUG: Log what we received
-                console.log('[Deep Swipe] /dswipe callback received:', { args, action, messageId, type: typeof messageId });
-                
-                // Handle splitUnnamedArgument - action might be an array with both values
-                let actualAction = action;
-                let actualMessageId = messageId;
-                
-                if (Array.isArray(action) && action.length >= 2) {
-                    actualAction = action[0];
-                    actualMessageId = action[1];
-                } else if (Array.isArray(action) && action.length === 1) {
-                    actualAction = action[0];
-                }
-                
-                console.log('[Deep Swipe] Extracted:', { actualAction, actualMessageId });
-                
+            // The callback only ever receives (namedArgs, unnamedArgs), and with
+            // splitUnnamedArgument the second one is always an array.
+            callback: async (args, unnamedArgs) => {
+                const [actualAction, actualMessageId] = Array.isArray(unnamedArgs) ? unnamedArgs : [unnamedArgs];
+
                 const settings = getSettings();
                 if (!settings?.enabled) {
                     toastr.warning('Deep Swipe is disabled.', 'Deep Swipe');
@@ -66,7 +67,6 @@ export async function registerSlashCommands(dswipeBack, dswipeForward) {
                     id = chat.length - 1;
                 } else {
                     id = parseInt(actualMessageId, 10);
-                    console.log('[Deep Swipe] Parsed ID:', id, 'from actualMessageId:', actualMessageId);
                     if (isNaN(id)) {
                         toastr.error('Message ID must be a valid number', 'Deep Swipe');
                         return 'Invalid message ID';
@@ -91,7 +91,11 @@ export async function registerSlashCommands(dswipeBack, dswipeForward) {
             returns: 'string',
             aliases: ['dds'],
             unnamedArgumentList: [
-                new SlashCommandArgument('messageId', ARGUMENT_TYPE.NUMBER, true, 'Message ID (defaults to last message)'),
+                SlashCommandArgument.fromProps({
+                    description: 'Message ID (defaults to the last message)',
+                    typeList: [ARGUMENT_TYPE.NUMBER],
+                    isRequired: false,
+                }),
             ],
             callback: async (args, messageId) => {
                 const settings = getSettings();

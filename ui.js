@@ -8,6 +8,7 @@
  */
 
 import { getContext } from '../../../extensions.js';
+import { isGenerating } from '../../../../script.js';
 import { EXTENSION_NAME, getSettings } from './config.js';
 import {
     isValidMessageId,
@@ -123,6 +124,31 @@ export function updateMessageSwipeUI(messageId, forceCurrentId) {
 }
 
 /**
+ * Shared gate for both chevrons: is starting a swipe allowed right now?
+ * @returns {boolean} True if the click should proceed
+ */
+function canSwipeNow() {
+    if (isAnyMessageBeingEdited()) {
+        toastr.warning('Cannot swipe while a message is being edited. Please finish editing first.', 'Deep Swipe');
+        return false;
+    }
+
+    // Only the parts of the host's isSwipingAllowed() that apply to us. It also
+    // returns false when the user has native swipe buttons switched off, and our
+    // chevrons stay visible in that state - gating on the whole thing would leave
+    // live-looking arrows that refuse every click for no visible reason.
+    if (isGenerating()) {
+        toastr.warning('Cannot swipe while a message is generating.', 'Deep Swipe');
+        return false;
+    }
+    if (getContext().swipe.state() !== 'none') {
+        return false;
+    }
+
+    return getSettings()?.enabled === true;
+}
+
+/**
  * Add swipe navigation (arrows + counter) to message
  * @param {number} messageId - The message ID to add navigation to
  */
@@ -153,15 +179,13 @@ export function addSwipeNavigationToMessage(messageId) {
         return;
     }
 
-    // Remove existing navigation (only remove elements with our custom deep-swipe classes)
+    // Remove existing navigation. Our container goes first: upstream removed
+    // .deep-swipe-right before looking for a .swipeRightBlock containing one, so the
+    // lookup always came up empty and a fresh block stacked up on every call.
+    messageElement.querySelectorAll('.deep-swipe-right-block').forEach(el => el.remove());
     messageElement.querySelectorAll('.deep-swipe-left').forEach(el => el.remove());
     messageElement.querySelectorAll('.deep-swipe-right').forEach(el => el.remove());
-    // Remove swipeRightBlock containers that we added (they have deep-swipe-right inside)
-    messageElement.querySelectorAll('.swipeRightBlock').forEach(el => {
-        if (el.querySelector('.deep-swipe-right')) {
-            el.remove();
-        }
-    });
+    messageElement.querySelectorAll('.deep-swipe-counter').forEach(el => el.remove());
     messageElement.querySelectorAll('.deep-swipe-navigation').forEach(el => el.remove());
 
     // Show navigation for both user and assistant messages
@@ -190,14 +214,7 @@ export function addSwipeNavigationToMessage(messageId) {
             e.stopPropagation();
             e.preventDefault();
 
-            // Check if any message is being edited - disable swipes globally during edit
-            if (isAnyMessageBeingEdited()) {
-                toastr.warning('Cannot swipe while a message is being edited. Please finish editing first.', 'Deep Swipe');
-                return;
-            }
-
-            const settings = getSettings();
-            if (!settings?.enabled) {
+            if (!canSwipeNow()) {
                 return;
             }
             if (leftArrow.classList.contains('disabled')) {
@@ -249,14 +266,7 @@ export function addSwipeNavigationToMessage(messageId) {
         e.stopPropagation();
         e.preventDefault();
 
-        // Check if any message is being edited - disable swipes globally during edit
-        if (isAnyMessageBeingEdited()) {
-            toastr.warning('Cannot swipe while a message is being edited. Please finish editing first.', 'Deep Swipe');
-            return;
-        }
-
-        const settings = getSettings();
-        if (!settings?.enabled) {
+        if (!canSwipeNow()) {
             return;
         }
 
@@ -296,8 +306,8 @@ export function addSwipeNavigationToMessage(messageId) {
                 await dswipeForwardFn({}, messageId);
             }
         } else {
-            // CRITICAL FIX: Manually handle swipe navigation instead of relying on native swipe.right()
-            // The native swipe.right() with forceSwipeId doesn't work reliably - it resets swipe_id to 0
+            // swipe.right()/swipe.left() drop forceMesId and forceSwipeId - their signature is
+            // (event, { source, repeated, message }). The force options live on swipe.to().
             const targetSwipeId = currentId + 1;
             
             // Save scroll position BEFORE any operations to prevent jump
@@ -319,7 +329,7 @@ export function addSwipeNavigationToMessage(messageId) {
                 currentChat.length = messageId + 1;
 
                 try {
-                    await ctx.swipe.right(null, {
+                    await ctx.swipe.to(null, 'right', {
                         message: msg,
                         forceMesId: messageId,
                         forceSwipeId: targetSwipeId
@@ -414,7 +424,9 @@ export function addSwipeNavigationToMessage(messageId) {
 
     // Right block container - use native swipeRightBlock class for consistent styling
     const rightBlock = document.createElement('div');
-    rightBlock.className = 'swipeRightBlock flex-container flexFlowColumn flexNoGap';
+    // deep-swipe-right-block marks this container as ours. Without a marker the
+    // cleanup below cannot tell it from the native swipeRightBlock in the template.
+    rightBlock.className = 'swipeRightBlock deep-swipe-right-block flex-container flexFlowColumn';
     rightBlock.appendChild(rightArrow);
     if (counter) {
         rightBlock.appendChild(counter);
@@ -773,33 +785,27 @@ export function removeLatestSwipeHighlight() {
  */
 export function addUiToAllMessages(retryCount = 0) {
     const settings = getSettings();
-    if (!settings?.enabled) return;
+    if (!settings?.enabled || !settings.swipeNavigation) return;
 
-    const context = getContext();
-    const chat = context.chat;
+    // Walk what is actually on screen. The chat is virtualised, so messages outside
+    // the render window have no element - comparing against chat.length would make
+    // the retry below fire all ten times on every long chat.
+    // Scoped to #chat so the mesid-less #message_template is not picked up.
+    const rendered = document.querySelectorAll('#chat .mes[mesid]');
 
-    if (!chat || chat.length === 0) {
+    if (rendered.length === 0) {
         if (retryCount < 10) {
             setTimeout(() => addUiToAllMessages(retryCount + 1), 500);
         }
         return;
     }
 
-    let addedCount = 0;
-    chat.forEach((message, index) => {
-        if (settings.swipeNavigation) {
-            const messageElement = document.querySelector(`.mes[mesid="${index}"]`);
-            if (messageElement) {
-                addSwipeNavigationToMessage(index);
-                addedCount++;
-            }
+    rendered.forEach((element) => {
+        const messageId = parseInt(element.getAttribute('mesid'), 10);
+        if (!isNaN(messageId)) {
+            addSwipeNavigationToMessage(messageId);
         }
     });
-
-    // Retry if not all messages were processed
-    if (addedCount < chat.length && retryCount < 10) {
-        setTimeout(() => addUiToAllMessages(retryCount + 1), 500);
-    }
 }
 
 /**

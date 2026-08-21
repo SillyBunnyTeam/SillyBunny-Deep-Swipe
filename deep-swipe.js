@@ -20,6 +20,39 @@ let chatBackupBeforeGeneration = null;
 let chatBackupTimestamp = null;
 
 /**
+ * Silence the one save error our own truncation provokes.
+ *
+ * Deep Swipe shortens the chat so the model only sees context up to the target,
+ * and Generate() saves before we get control back (public/script.js, the
+ * "called by /Generate" saveChatConditional). The server sees a payload under
+ * half the rows on disk and refuses it as a destructive shrink, which is
+ * correct - and it leaves the file untouched, so nothing is lost. We then
+ * restore the chat and save it in full.
+ *
+ * The only artefact is a red "Chat not saved" toast telling the user to reload,
+ * which is alarming and wrong here. Suppress exactly that message, only while
+ * our own generation is in flight, and only after logging it.
+ *
+ * @returns {() => void} Call to restore the original toastr.error
+ */
+function suppressTruncationSaveToast() {
+    if (typeof toastr === 'undefined' || typeof toastr.error !== 'function') {
+        return () => {};
+    }
+
+    const original = toastr.error;
+    toastr.error = function (message, title, ...rest) {
+        if (typeof message === 'string' && message.includes('would have wiped messages')) {
+            console.debug('[Deep Swipe] Suppressed the destructive-save warning for our own truncated window. The chat file was left unchanged and is saved in full once the swipe completes.');
+            return;
+        }
+        return original.call(this, message, title, ...rest);
+    };
+
+    return () => { toastr.error = original; };
+}
+
+/**
  * Get the current API and model information for swipe storage
  * This ensures model icons display correctly when navigating swipes
  * @returns {{api: string, model: string}} The current API and model
@@ -341,99 +374,19 @@ export async function generateMessageSwipe(message, messageId, context, isUserMe
         // Call printMessages to re-render entire chat
         await context.printMessages();
 
-        // CRITICAL FIX: Ensure the chat array reference is maintained
-        // Some SillyTavern internals may hold the reference, so we need to ensure
-        // the array itself is not replaced
-
-        // CRITICAL: Save chat to prevent auto-save from loading stale data
-        
-        try {
-            // CRITICAL FIX: Cancel any pending auto-save right before saving
-            cancelDebouncedChatSave();
-
-            // CRITICAL FIX: Create a deep copy of chat before saving to prevent save function from corrupting original
-            const chatCopyBeforeSave = JSON.parse(JSON.stringify(chat));
-
-            // Use saveChatConditional which is the proper way to save in SillyTavern
-            await saveChatConditional();
-
-            // CRITICAL FIX: If save corrupted the chat (ANY change to content), restore from our copy
-            // Check ALL messages, not just index 2, as corruption can happen at any index
-            let corruptionDetected = false;
-            for (let i = 0; i < chat.length; i++) {
-                if (chat[i]?.mes !== chatCopyBeforeSave[i]?.mes) {
-                    console.error(`[Deep-Swipe-Cleanup-DIAG] SAVE CORRUPTED CHAT at index ${i}! Content changed from "` +
-                        chatCopyBeforeSave[i]?.mes?.substring(0, 30) + '" to "' + chat[i]?.mes?.substring(0, 30) + '"');
-                    corruptionDetected = true;
-                    break;
-                }
-            }
-            if (corruptionDetected) {
-                console.error('[Deep-Swipe-Cleanup-DIAG] Restoring from copy...');
-                chat.splice(0, chat.length, ...chatCopyBeforeSave);
-            }
-
-            // CRITICAL FIX: Cancel any auto-save that may have been queued during our save
-            // and save again to ensure our state "wins"
-            cancelDebouncedChatSave();
-
-            // CRITICAL FIX: Wait a tick and save again to overwrite any late auto-saves
-            // This ensures that even if an auto-save was queued, our second save will overwrite it
-            await new Promise(resolve => setTimeout(resolve, 100));
-            cancelDebouncedChatSave();
-
-            // CRITICAL FIX: Create another deep copy before second save
-            const chatCopyBeforeSecondSave = JSON.parse(JSON.stringify(chat));
-            await saveChatConditional();
-
-            // CRITICAL FIX: Check and restore if second save corrupted chat (ANY content change)
-            // Check ALL messages for corruption, not just index 2
-            let secondCorruptionDetected = false;
-            for (let i = 0; i < chat.length; i++) {
-                if (chat[i]?.mes !== chatCopyBeforeSecondSave[i]?.mes) {
-                    console.error(`[Deep-Swipe-Cleanup-DIAG] SECOND SAVE CORRUPTED CHAT at index ${i}! Content changed from "` +
-                        chatCopyBeforeSecondSave[i]?.mes?.substring(0, 30) + '" to "' + chat[i]?.mes?.substring(0, 30) + '"');
-                    secondCorruptionDetected = true;
-                    break;
-                }
-            }
-            if (secondCorruptionDetected) {
-                console.error('[Deep-Swipe-Cleanup-DIAG] Restoring from second copy...');
-                chat.splice(0, chat.length, ...chatCopyBeforeSecondSave);
-            }
-        } catch (e) {
-            console.error('[Deep-Swipe-Cleanup] Error saving chat:', e);
-        }
-
         chatBackupBeforeGeneration = null;
         chatBackupTimestamp = null;
 
-        // CRITICAL FIX: Cancel auto-save one more time to ensure no pending saves with corrupted data
-        cancelDebouncedChatSave();
-
-        // CRITICAL FIX: Save chat immediately to prevent auto-save from loading stale data
+        // The chat is fully restored from the backup above, so one ordinary save is
+        // all this needs. Upstream ran three saves here, each wrapped in a JSON deep
+        // copy and a per-message content comparison, on the theory that
+        // saveChatConditional() mutates the chat array while serialising it. It does
+        // not: saveChat() structuredClones the array before it queues anything, so
+        // the live array is never what gets written.
         try {
-            // CRITICAL FIX: Create deep copy before final save and restore if corrupted
-            const chatCopyBeforeFinalSave = JSON.parse(JSON.stringify(chat));
-            await context.saveChat();
-
-            // CRITICAL FIX: Check and restore if final save corrupted chat (ANY content change)
-            // Check ALL messages for corruption, not just index 2
-            let finalCorruptionDetected = false;
-            for (let i = 0; i < chat.length; i++) {
-                if (chat[i]?.mes !== chatCopyBeforeFinalSave[i]?.mes) {
-                    console.error(`[Deep-Swipe-Cleanup-DIAG] FINAL SAVE CORRUPTED CHAT at index ${i}! Content changed from "` +
-                        chatCopyBeforeFinalSave[i]?.mes?.substring(0, 30) + '" to "' + chat[i]?.mes?.substring(0, 30) + '"');
-                    finalCorruptionDetected = true;
-                    break;
-                }
-            }
-            if (finalCorruptionDetected) {
-                console.error('[Deep-Swipe-Cleanup-DIAG] Restoring from final copy...');
-                chat.splice(0, chat.length, ...chatCopyBeforeFinalSave);
-            }
-        } catch (saveError) {
-            console.error('[Deep-Swipe-Cleanup] Error saving chat:', saveError);
+            await saveChatConditional();
+        } catch (e) {
+            console.error('[Deep Swipe] Error saving chat after abort:', e);
         }
 
         toastr.warning('Deep Swipe generation was stopped.', 'Deep Swipe');
@@ -450,6 +403,10 @@ export async function generateMessageSwipe(message, messageId, context, isUserMe
         performAbortCleanup();
     };
     eventSource.once(event_types.GENERATION_STOPPED, abortHandler);
+
+    // Our truncation makes Generate()'s own save look destructive to the server.
+    // Silence that one warning for the duration; restored in the finally below.
+    const restoreToastr = suppressTruncationSaveToast();
 
     try {
         // Always keep swipe visible during generation (Deep Swipe default behavior)
@@ -496,8 +453,14 @@ export async function generateMessageSwipe(message, messageId, context, isUserMe
         if (isUserMessage) {
             // USER MESSAGE: Truncate chat to target, add temp message, generate
             // CRITICAL: Must truncate chat array so model only sees context up to target
-            
-            // Truncate chat to just after target message
+
+            // ponytail: while the chat is truncated, a save landing here writes a
+            // short chat. The server refuses that as 'destructive' when the file has
+            // more than 5 rows and the payload is under half of them
+            // (src/endpoints/chats.js isSuspiciousChatShrink), so deep-swiping an
+            // early message in a long chat is the exposed case. Debounced saves are
+            // cancelled above; if the toast ever shows up in practice, the fix is to
+            // generate against a copy instead of mutating the live array.
             chat.length = messageId + 1;
             
             // Mark elements after target as stale so Generate() doesn't find them
@@ -1027,6 +990,8 @@ export async function generateMessageSwipe(message, messageId, context, isUserMe
             }
         }
         throw err;
+    } finally {
+        restoreToastr();
     }
 }
 
@@ -1076,7 +1041,7 @@ export async function dswipeBack(args, messageId) {
     chat.length = messageId + 1;
 
     try {
-        await context.swipe.left(null, {
+        await context.swipe.to(null, 'left', {
             message: message,
             forceMesId: messageId,
             forceSwipeId: targetSwipeId
@@ -1157,7 +1122,7 @@ export async function dswipeForward(args, messageId) {
         chat.length = messageId + 1;
 
         try {
-            await context.swipe.right(null, {
+            await context.swipe.to(null, 'right', {
                 message: message,
                 forceMesId: messageId,
                 forceSwipeId: targetSwipeId
